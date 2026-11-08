@@ -251,8 +251,14 @@ package Net.Buffers is
    --  Returns True if the list is empty.
    function Is_Empty (List : in Buffer_List) return Boolean;
 
-   --  Insert the buffer to the list.
+   --  Insert the buffer at the head of the list.
    procedure Insert (Into : in out Buffer_List;
+                     Buf  : in out Buffer_Type) with
+     Pre => not Buf.Is_Null,
+     Post => Buf.Is_Null and not Is_Empty (Into);
+
+   --  Append the buffer at the tail of the list.
+   procedure Append (Into : in out Buffer_List;
                      Buf  : in out Buffer_Type) with
      Pre => not Buf.Is_Null,
      Post => Buf.Is_Null and not Is_Empty (Into);
@@ -265,9 +271,10 @@ package Net.Buffers is
    procedure Allocate (List  : in out Buffer_List;
                        Count : in Natural);
 
-   --  Peek a buffer from the list.
+   --  Peek a buffer from the head of the list.
    procedure Peek (From : in out Buffer_List;
-                   Buf  : in out Buffer_Type);
+                   Buf  : in out Buffer_Type) with
+     Pre => not Is_Empty (From);
 
    --  Transfer the list of buffers held by <tt>From</tt> at end of the list held
    --  by <tt>To</tt>.  After the transfer, the <tt>From</tt> list is empty.
@@ -302,9 +309,10 @@ private
    end record;
 
    type Buffer_List is limited record
-      Head : Packet_Buffer_Access := null;
       Tail : Packet_Buffer_Access := null;
    end record;
+   --  The list is a ring: Tail.Next is the head of the list, so a buffer
+   --  could be added both at the head and at the tail in O(1).
 
    NET_ALLOC_SIZE : constant Uint32 := 4 + (Packet_Buffer'Size / 8);
    NET_BUF_SIZE   : constant Uint32 := Data_Type'Size / 8;

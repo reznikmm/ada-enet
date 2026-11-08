@@ -407,24 +407,44 @@ package body Net.Buffers is
    --  ------------------------------
    function Is_Empty (List : in Buffer_List) return Boolean is
    begin
-      return List.Head = null;
+      return List.Tail = null;
    end Is_Empty;
 
    --  ------------------------------
-   --  Insert the buffer to the list.
+   --  Link the packet at the head of the ring list.
+   --  ------------------------------
+   procedure Link_Head (List   : in out Buffer_List;
+                        Packet : in Packet_Buffer_Access) is
+   begin
+      if List.Tail = null then
+         Packet.Next := Packet;
+         List.Tail := Packet;
+      else
+         Packet.Next := List.Tail.Next;
+         List.Tail.Next := Packet;
+      end if;
+   end Link_Head;
+
+   --  ------------------------------
+   --  Insert the buffer at the head of the list.
    --  ------------------------------
    procedure Insert (Into : in out Buffer_List;
                      Buf  : in out Buffer_Type) is
    begin
-      if Into.Tail = null then
-         Into.Tail := Buf.Packet;
-         Buf.Packet.Next := null;
-      else
-         Buf.Packet.Next := Into.Head;
-      end if;
-      Into.Head       := Buf.Packet;
-      Buf.Packet      := null;
+      Link_Head (Into, Buf.Packet);
+      Buf.Packet := null;
    end Insert;
+
+   --  ------------------------------
+   --  Append the buffer at the tail of the list.
+   --  ------------------------------
+   procedure Append (Into : in out Buffer_List;
+                     Buf  : in out Buffer_Type) is
+   begin
+      Link_Head (Into, Buf.Packet);
+      Into.Tail  := Buf.Packet;  --  The new head becomes the tail
+      Buf.Packet := null;
+   end Append;
 
    --  ------------------------------
    --  Release all the buffers held by the list.
@@ -449,13 +469,17 @@ package body Net.Buffers is
    --  ------------------------------
    procedure Peek (From : in out Buffer_List;
                    Buf  : in out Buffer_Type) is
+      Head : constant Packet_Buffer_Access := From.Tail.Next;
    begin
-      Buf.Packet := From.Head;
-      Buf.Size   := Buf.Packet.Size;
-      From.Head  := From.Head.Next;
-      if From.Head = null then
+      if Head = From.Tail then
          From.Tail := null;
+      else
+         From.Tail.Next := Head.Next;
       end if;
+
+      Head.Next  := null;
+      Buf.Packet := Head;
+      Buf.Size   := Head.Size;
    end Peek;
 
    --  ------------------------------
@@ -465,15 +489,19 @@ package body Net.Buffers is
    --  ------------------------------
    procedure Transfer (To   : in out Buffer_List;
                        From : in out Buffer_List) is
+      To_Head : Packet_Buffer_Access;
    begin
-      if To.Tail /= null then
-         To.Tail.Next := From.Head;
-         From.Head := To.Head;
-      else
-         To.Tail := From.Tail;
-         To.Head := From.Head;
+      if From.Tail = null then
+         return;
+      elsif To.Tail /= null then
+         --  Join two rings: To's tail points to From's head, From's tail
+         --  points to To's head.
+         To_Head := To.Tail.Next;
+         To.Tail.Next := From.Tail.Next;
+         From.Tail.Next := To_Head;
       end if;
-      From.Head := null;
+
+      To.Tail := From.Tail;
       From.Tail := null;
    end Transfer;
 
@@ -506,12 +534,8 @@ package body Net.Buffers is
             exit when Free_List = null;
             Packet := Free_List;
             Free_List := Packet.Next;
-            if List.Tail = null then
-               List.Tail := Packet;
-            else
-               Packet.Next := List.Head;
-            end if;
-            List.Head := Packet;
+            Packet.Size := 0;
+            Link_Head (List, Packet);
          end loop;
       end Allocate;
 
@@ -523,11 +547,15 @@ package body Net.Buffers is
       end Release;
 
       procedure Release (List : in out Buffer_List) is
+         Head : Packet_Buffer_Access;
       begin
-         List.Tail.Next := Free_List;
-         Free_List   := List.Head;
-         List.Head   := null;
-         List.Tail   := null;
+         if List.Tail /= null then
+            --  Break the ring and put the list in front of the free list
+            Head := List.Tail.Next;
+            List.Tail.Next := Free_List;
+            Free_List := Head;
+            List.Tail := null;
+         end if;
       end Release;
 
       procedure Add_Region (Addr  : in System.Address;
